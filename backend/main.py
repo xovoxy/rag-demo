@@ -150,6 +150,8 @@ class ChatRequest(BaseModel):
     """Chat 请求模型"""
     question: str
     history: Optional[List[dict]] = None
+    thread_id: Optional[str] = None  # 对话线程ID，用于 checkpoint 恢复
+    config: Optional[dict] = None  # 额外的配置参数
 
 
 @app.post("/api/chat")
@@ -168,7 +170,9 @@ async def chat(request: ChatRequest):
         try:
             async for chunk in chat_agent.astream(
                 question=request.question,
-                history=request.history
+                history=request.history,
+                thread_id=request.thread_id,
+                config=request.config
             ):
                 # 格式化为SSE格式
                 data = json.dumps(chunk, ensure_ascii=False)

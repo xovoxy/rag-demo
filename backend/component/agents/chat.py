@@ -8,8 +8,10 @@ from langchain_core.documents import Document
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langgraph.graph import StateGraph, END
 from langgraph.graph.message import add_messages
+from langgraph.checkpoint.memory import MemorySaver
 import re
 import asyncio
+import uuid
 
 from utils.llm import chat_llm, reasoning_llm
 from component.tools.rag import RAG
@@ -59,20 +61,24 @@ class StreamOutputHandler:
             "content": content
         }
     
-    def yield_done(self, sources: List[Dict]) -> Dict:
+    def yield_done(self, sources: List[Dict], thread_id: Optional[str] = None) -> Dict:
         """
         生成完成标记输出
         
         Args:
             sources: 来源文档列表
+            thread_id: 对话线程ID（可选）
             
         Returns:
             格式化的输出字典
         """
-        return {
+        result = {
             "type": "done",
             "sources": sources
         }
+        if thread_id:
+            result["thread_id"] = thread_id
+        return result
     
     def yield_error(self, error: str) -> Dict[str, str]:
         """
@@ -242,6 +248,7 @@ class ChatAgent:
     
     def __init__(self, rag: RAG):
         self.rag = rag
+        self.checkpointer = MemorySaver()  # 创建 checkpoint 存储
         self.graph = self._build_graph()
         self.output_handler: Optional[StreamOutputHandler] = None  # 在 astream 中创建
     
@@ -274,7 +281,8 @@ class ChatAgent:
         workflow.add_edge("expand_retrieve", "generate")
         workflow.add_edge("generate", END)
         
-        return workflow.compile()
+        # 编译时添加 checkpointer
+        return workflow.compile(checkpointer=self.checkpointer)
     
     def _rewrite_node(self, state: RAGState) -> RAGState:
         """查询重写节点：基于对话历史重写当前问题"""
@@ -429,17 +437,6 @@ class ChatAgent:
                 existing_docs.append(doc)
                 seen_contents.add(doc.page_content[:100])
         
-        # 将内容放入 StreamOutputHandler 的队列
-        doc_summary = "\n".join([
-            f"- {doc.metadata.get('file_name', '未知文档')}: {doc.page_content[:200]}..."
-            for i, doc in enumerate(existing_docs[-5:], 1)  # 显示最后5个新增的文档
-        ])
-        self.output_handler.put_chunk(
-            self.output_handler.yield_reasoning(
-                f"【扩展检索】\n扩展检索后，共获得 {len(existing_docs)} 个相关文档片段。新增文档：\n{doc_summary}\n\n"
-            )
-        )
-        
         return {
             **state,
             "retrieved_docs": existing_docs,
@@ -535,7 +532,7 @@ class ChatAgent:
                 }
         return list(sources_map.values())
     
-    async def astream(self, question: str, history: Optional[List[Dict]] = None):
+    async def astream(self, question: str, history: Optional[List[Dict]] = None, thread_id: Optional[str] = None, config: Optional[Dict] = None):
         """
         流式执行 Agent
         使用两个进程：
@@ -545,6 +542,8 @@ class ChatAgent:
         Args:
             question: 用户问题
             history: 历史对话记录，格式为 [{"role": "user"/"assistant", "content": "..."}]
+            thread_id: 对话线程ID，用于 checkpoint 恢复。如果不提供，将自动生成
+            config: 额外的配置参数，会合并到 checkpoint config 中
         
         Yields:
             生成器，产生流式输出
@@ -577,6 +576,23 @@ class ChatAgent:
             "need_more_data": False
         }
         
+        # 构建 config，包含 thread_id 和其他配置
+        if thread_id is None:
+            thread_id = str(uuid.uuid4())
+        
+        checkpoint_config = {
+            "configurable": {
+                "thread_id": thread_id
+            }
+        }
+        
+        # 合并用户提供的额外配置
+        if config:
+            if "configurable" in config:
+                checkpoint_config["configurable"].update(config["configurable"])
+            else:
+                checkpoint_config.update(config)
+        
         # 创建两个任务：
         # 1. 执行链式调用（Node 负责给 StreamOutputHandler 传递内容）
         # 2. StreamOutputHandler 从队列中取出内容并返回给前端
@@ -585,7 +601,8 @@ class ChatAgent:
             """执行链式调用，Node 会将内容放入队列"""
             try:
                 # 执行各个节点，节点在执行过程中会将输出放入 output_handler 的队列
-                async for event in self.graph.astream(initial_state):
+                # 传入 config 以支持 checkpoint
+                async for event in self.graph.astream(initial_state, config=checkpoint_config):
                     node_name = list(event.keys())[0]
                     state = event[node_name]
                     
@@ -595,8 +612,8 @@ class ChatAgent:
                         # 这里只需要提取来源信息并发送完成标记
                         sources = self._extract_sources(state["retrieved_docs"])
                         
-                        # 将完成标记放入队列
-                        output_handler.put_chunk(output_handler.yield_done(sources))
+                        # 将完成标记放入队列，包含 thread_id
+                        output_handler.put_chunk(output_handler.yield_done(sources, thread_id))
                         break
             finally:
                 # 关闭队列，表示不再有新的内容

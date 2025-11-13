@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Input, Button } from 'antd';
-import { SendOutlined } from '@ant-design/icons';
+import { SendOutlined, PlusOutlined } from '@ant-design/icons';
 import MessageList from './MessageList';
 import { sendChatMessage } from '../services/api';
 import type { Message } from '../types';
@@ -11,6 +11,14 @@ const ChatInterface: React.FC = () => {
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputValue, setInputValue] = useState('');
   const [loading, setLoading] = useState(false);
+  const [threadId, setThreadId] = useState<string | null>(null); // 当前会话的 thread_id
+
+  // 创建新会话
+  const handleNewChat = () => {
+    setMessages([]);
+    setThreadId(null); // 重置 thread_id，下次发送消息时会生成新的
+    setInputValue('');
+  };
 
   const handleSend = async () => {
     if (!inputValue.trim()) {
@@ -29,6 +37,13 @@ const ChatInterface: React.FC = () => {
     const question = inputValue.trim();
     setInputValue('');
     setLoading(true);
+
+    // 如果是第一次请求（threadId 为 null），生成 thread_id
+    let currentThreadId = threadId;
+    if (!currentThreadId) {
+      currentThreadId = crypto.randomUUID();
+      setThreadId(currentThreadId);
+    }
 
     // 创建占位符助手消息
     const assistantMessageId = (Date.now() + 1).toString();
@@ -52,6 +67,7 @@ const ChatInterface: React.FC = () => {
         {
           question,
           history,
+          thread_id: currentThreadId, // 传递 thread_id，第一次请求时使用新生成的
         },
         (chunk) => {
           if (chunk.type === 'reasoning' && chunk.content) {
@@ -82,6 +98,11 @@ const ChatInterface: React.FC = () => {
               )
             );
             setLoading(false);
+            
+            // 如果后端返回了 thread_id，使用后端返回的（确保一致性）
+            if (chunk.thread_id && !threadId) {
+              setThreadId(chunk.thread_id);
+            }
           } else if (chunk.type === 'error') {
             // 处理错误
             setMessages((prev) =>
@@ -125,6 +146,32 @@ const ChatInterface: React.FC = () => {
         backgroundColor: '#ffffff',
       }}
     >
+      {/* 顶部工具栏 */}
+      <div
+        style={{
+          padding: '12px 24px',
+          borderBottom: '1px solid #f0f0f0',
+          backgroundColor: '#ffffff',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+        }}
+      >
+        <div style={{ fontSize: '16px', fontWeight: 500, color: '#262626' }}>
+          {threadId ? '当前会话' : '新会话'}
+        </div>
+        <Button
+          icon={<PlusOutlined />}
+          onClick={handleNewChat}
+          disabled={loading}
+          style={{
+            borderRadius: '6px',
+          }}
+        >
+          新建会话
+        </Button>
+      </div>
+
       {/* 消息列表区域 */}
       <MessageList messages={messages} loading={loading} />
 

@@ -44,6 +44,8 @@ export interface ChatRequest {
     role: string;
     content: string;
   }>;
+  thread_id?: string; // 对话线程ID，用于 checkpoint 恢复
+  config?: Record<string, any>; // 额外的配置参数
 }
 
 export interface ChatResponse {
@@ -58,6 +60,7 @@ export interface StreamChunk {
   type: 'chunk' | 'done' | 'error' | 'reasoning';
   content?: string;
   sources?: SourceDocument[];
+  thread_id?: string; // 对话线程ID，在 done 类型中返回
 }
 
 // 流式消息处理回调
