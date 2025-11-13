@@ -45,3 +45,5 @@ uploads/
 # 日志
 *.log
 
+# db
+db/

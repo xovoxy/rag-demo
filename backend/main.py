@@ -5,13 +5,16 @@ FastAPI 后端主应用
 import os
 import uuid
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 from fastapi import FastAPI, File, UploadFile, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from dotenv import load_dotenv
+load_dotenv()
 
 from utils.file_handler import save_uploaded_file, validate_file_type, validate_file_size
+from component.rag.rag import RAG
 
 # 创建 FastAPI 应用实例
 app = FastAPI(
@@ -19,6 +22,7 @@ app = FastAPI(
     description="RAG 知识库系统的后端 API 接口",
     version="1.0.0"
 )
+rag = RAG()
 
 # 配置 CORS，允许跨域请求
 app.add_middleware(
@@ -93,6 +97,8 @@ async def upload_files(files: List[UploadFile] = File(...)):
             # 保存文件（使用已读取的内容）
             saved_path = save_uploaded_file(content, file.filename, file_id, UPLOAD_DIR)
             
+            rag.load_file([saved_path])
+            
             if saved_path:
                 file_ids.append(file_id)
             else:
@@ -133,6 +139,18 @@ async def upload_files(files: List[UploadFile] = File(...)):
                 "message": f"文件上传失败：{str(e)}"
             }
         )
+ 
+@app.post("/api/chat")       
+async def chat(query: str, files: Optional[list[str]] = None):
+    print(f"query: {query}, files: {files}")
+    return {
+        "success": True,
+        "message": "Chat successful",
+        "data": {
+            "query": query,
+            "files": files
+        }
+    }
 
 
 @app.get("/")
