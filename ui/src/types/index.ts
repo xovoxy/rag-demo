@@ -35,6 +35,7 @@ export interface Message {
   content: string;
   timestamp: number;
   sources?: SourceDocument[]; // AI回答的来源文档
+  reasoning?: string; // 思考过程内容
 }
 
 export interface ChatRequest {
@@ -51,4 +52,14 @@ export interface ChatResponse {
   error?: string;
   sources?: SourceDocument[]; // 来源文档列表
 }
+
+// 流式响应类型
+export interface StreamChunk {
+  type: 'chunk' | 'done' | 'error' | 'reasoning';
+  content?: string;
+  sources?: SourceDocument[];
+}
+
+// 流式消息处理回调
+export type StreamMessageHandler = (chunk: StreamChunk) => void;
 

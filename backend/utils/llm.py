@@ -1,2 +1,3 @@
 from langchain_deepseek import ChatDeepSeek
-llm = ChatDeepSeek(model="deepseek-chat")
+chat_llm = ChatDeepSeek(model="deepseek-chat")
+reasoning_llm = ChatDeepSeek(model="deepseek-reasoner")

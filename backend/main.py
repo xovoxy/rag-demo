@@ -9,12 +9,15 @@ from typing import List, Optional
 
 from fastapi import FastAPI, File, UploadFile, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel
 from dotenv import load_dotenv
+import json
 load_dotenv()
 
 from utils.file_handler import save_uploaded_file, validate_file_type, validate_file_size
-from component.rag.rag import RAG
+from component.tools.rag import RAG
+from component.agents import ChatAgent
 
 # 创建 FastAPI 应用实例
 app = FastAPI(
@@ -23,6 +26,7 @@ app = FastAPI(
     version="1.0.0"
 )
 rag = RAG()
+chat_agent = ChatAgent(rag)
 
 # 配置 CORS，允许跨域请求
 app.add_middleware(
@@ -97,7 +101,9 @@ async def upload_files(files: List[UploadFile] = File(...)):
             # 保存文件（使用已读取的内容）
             saved_path = save_uploaded_file(content, file.filename, file_id, UPLOAD_DIR)
             
-            rag.load_file([saved_path])
+            # 加载文件到向量数据库，传递原始文件名
+            if saved_path:
+                rag.load_file([saved_path], original_filename=file.filename)
             
             if saved_path:
                 file_ids.append(file_id)
@@ -140,17 +146,50 @@ async def upload_files(files: List[UploadFile] = File(...)):
             }
         )
  
-@app.post("/api/chat")       
-async def chat(query: str, files: Optional[list[str]] = None):
-    print(f"query: {query}, files: {files}")
-    return {
-        "success": True,
-        "message": "Chat successful",
-        "data": {
-            "query": query,
-            "files": files
+class ChatRequest(BaseModel):
+    """Chat 请求模型"""
+    question: str
+    history: Optional[List[dict]] = None
+
+
+@app.post("/api/chat")
+async def chat(request: ChatRequest):
+    """
+    Chat 接口，支持流式输出
+    
+    Args:
+        request: ChatRequest，包含 question 和 history
+    
+    Returns:
+        StreamingResponse: SSE格式的流式响应
+    """
+    async def generate():
+        """生成流式响应"""
+        try:
+            async for chunk in chat_agent.astream(
+                question=request.question,
+                history=request.history
+            ):
+                # 格式化为SSE格式
+                data = json.dumps(chunk, ensure_ascii=False)
+                yield f"data: {data}\n\n"
+        except Exception as e:
+            # 发送错误信息
+            error_data = json.dumps({
+                "type": "error",
+                "content": str(e)
+            }, ensure_ascii=False)
+            yield f"data: {error_data}\n\n"
+    
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no"
         }
-    }
+    )
 
 
 @app.get("/")
@@ -164,6 +203,78 @@ async def root():
             "chat": "/api/chat"
         }
     }
+
+
+@app.get("/api/documents")
+async def get_documents():
+    """
+    获取已上传的文档列表（只返回PDF文件）
+    
+    Returns:
+        {
+            "success": bool,
+            "documents": List[Dict] - 文档列表，每个文档包含 id, name, uploadTime, size, fileId
+        }
+    """
+    try:
+        files = rag.list_files()
+        # 只返回PDF文件
+        pdf_files = [f for f in files if f.get("file_type", "").lower() == ".pdf"]
+        
+        # 转换为前端需要的格式
+        documents = []
+        seen_names = set()  # 用于去重
+        
+        for file_info in pdf_files:
+            file_name = file_info.get("file_name", "")
+            file_path_str = file_info.get("file_path", "")
+            
+            # 去重：如果已经处理过这个文件名，跳过
+            if file_name in seen_names:
+                continue
+            seen_names.add(file_name)
+            
+            # 从metadata中的file_path获取文件信息
+            file_path = None
+            if file_path_str:
+                file_path = Path(file_path_str)
+                if not file_path.exists():
+                    file_path = None
+            
+            if file_path and file_path.exists():
+                stat = file_path.stat()
+                documents.append({
+                    "id": file_name,  # 使用文件名作为ID
+                    "name": file_name,
+                    "uploadTime": int(stat.st_mtime * 1000),  # 转换为毫秒时间戳
+                    "size": stat.st_size,
+                    "fileId": file_path.stem,  # 文件ID（不含扩展名）
+                })
+            else:
+                # 如果找不到文件，仍然返回基本信息
+                documents.append({
+                    "id": file_name,
+                    "name": file_name,
+                    "uploadTime": 0,
+                    "size": 0,
+                })
+        
+        # 按上传时间倒序排列（最新的在前）
+        documents.sort(key=lambda x: x.get("uploadTime", 0), reverse=True)
+        
+        return {
+            "success": True,
+            "documents": documents
+        }
+    except Exception as e:
+        return JSONResponse(
+            status_code=500,
+            content={
+                "success": False,
+                "message": f"获取文档列表失败：{str(e)}",
+                "documents": []
+            }
+        )
 
 
 @app.get("/health")

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Typography, Spin, Button, Space, message } from 'antd';
-import { RobotOutlined, LikeOutlined, DislikeOutlined, ShareAltOutlined, CopyOutlined, FileTextOutlined } from '@ant-design/icons';
+import { Typography, Spin, Button, Space, message, Collapse } from 'antd';
+import { RobotOutlined, LikeOutlined, DislikeOutlined, ShareAltOutlined, CopyOutlined, FileTextOutlined, BulbOutlined } from '@ant-design/icons';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import type { Message } from '../types';
 
 const { Text, Paragraph } = Typography;
@@ -13,6 +15,8 @@ interface MessageListProps {
 const MessageList: React.FC<MessageListProps> = ({ messages, loading }) => {
   const listRef = useRef<HTMLDivElement>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  // 跟踪正在流式更新的消息ID，自动展开思考内容
+  const [streamingMessageIds, setStreamingMessageIds] = useState<Set<string>>(new Set());
 
   // 自动滚动到底部
   useEffect(() => {
@@ -20,6 +24,20 @@ const MessageList: React.FC<MessageListProps> = ({ messages, loading }) => {
       listRef.current.scrollTop = listRef.current.scrollHeight;
     }
   }, [messages]);
+
+  // 检测正在流式更新的消息（loading 状态或内容很短的消息）
+  useEffect(() => {
+    const streamingIds = new Set<string>();
+    messages.forEach((msg) => {
+      if (msg.role === 'assistant') {
+        // 如果正在加载，或者有思考内容但最终答案很短（可能还在生成），标记为流式更新中
+        if (loading || (msg.reasoning && (!msg.content || msg.content.length < 50))) {
+          streamingIds.add(msg.id);
+        }
+      }
+    });
+    setStreamingMessageIds(streamingIds);
+  }, [messages, loading]);
 
   const handleCopy = async (content: string, messageId: string) => {
     try {
@@ -98,6 +116,58 @@ const MessageList: React.FC<MessageListProps> = ({ messages, loading }) => {
           ) : (
             // AI 回答
             <div style={{ maxWidth: '85%', width: '100%' }}>
+              {/* 思考过程（可折叠，流式更新时自动展开） */}
+              {item.reasoning && (
+                <div style={{ marginBottom: '12px' }}>
+                  <Collapse
+                    ghost
+                    defaultActiveKey={streamingMessageIds.has(item.id) ? ['reasoning'] : []}
+                    key={`reasoning-${item.id}-${streamingMessageIds.has(item.id)}`}
+                    items={[
+                      {
+                        key: 'reasoning',
+                        label: (
+                          <Space>
+                            <BulbOutlined style={{ color: '#1890ff' }} />
+                            <Text type="secondary" style={{ fontSize: '13px' }}>
+                              {streamingMessageIds.has(item.id) ? '思考中...' : '查看思考过程'}
+                            </Text>
+                          </Space>
+                        ),
+                        children: (
+                          <div
+                            style={{
+                              backgroundColor: '#f5f5f5',
+                              padding: '12px',
+                              borderRadius: '8px',
+                              marginTop: '8px',
+                              border: '1px solid #e8e8e8',
+                            }}
+                          >
+                            <Paragraph
+                              style={{
+                                margin: 0,
+                                color: '#595959',
+                                fontSize: '13px',
+                                whiteSpace: 'pre-wrap',
+                                fontFamily: 'monospace',
+                              }}
+                            >
+                              {item.reasoning}
+                            </Paragraph>
+                          </div>
+                        ),
+                      },
+                    ]}
+                    style={{
+                      backgroundColor: '#fafafa',
+                      border: '1px solid #f0f0f0',
+                      borderRadius: '8px',
+                    }}
+                  />
+                </div>
+              )}
+
               <div
                 style={{
                   backgroundColor: '#ffffff',
@@ -108,10 +178,90 @@ const MessageList: React.FC<MessageListProps> = ({ messages, loading }) => {
                   marginBottom: '12px',
                 }}
               >
-                <div style={{ marginBottom: '12px' }}>
-                  <Paragraph style={{ margin: 0, color: '#262626' }}>
+                <div 
+                  style={{ 
+                    marginBottom: '12px',
+                    color: '#262626',
+                    lineHeight: '1.8',
+                  }}
+                  className="markdown-content"
+                >
+                  <ReactMarkdown
+                    remarkPlugins={[remarkGfm]}
+                    components={{
+                      // 自定义标题样式
+                      h1: ({node, ...props}) => <h1 style={{ fontSize: '24px', fontWeight: 'bold', marginTop: '24px', marginBottom: '16px', color: '#262626' }} {...props} />,
+                      h2: ({node, ...props}) => <h2 style={{ fontSize: '20px', fontWeight: 'bold', marginTop: '20px', marginBottom: '12px', color: '#262626' }} {...props} />,
+                      h3: ({node, ...props}) => <h3 style={{ fontSize: '18px', fontWeight: 'bold', marginTop: '16px', marginBottom: '10px', color: '#262626' }} {...props} />,
+                      h4: ({node, ...props}) => <h4 style={{ fontSize: '16px', fontWeight: 'bold', marginTop: '14px', marginBottom: '8px', color: '#262626' }} {...props} />,
+                      // 自定义段落样式
+                      p: ({node, ...props}) => <p style={{ margin: '0 0 12px 0', lineHeight: '1.8' }} {...props} />,
+                      // 自定义列表样式
+                      ul: ({node, ...props}) => <ul style={{ margin: '0 0 12px 0', paddingLeft: '24px' }} {...props} />,
+                      ol: ({node, ...props}) => <ol style={{ margin: '0 0 12px 0', paddingLeft: '24px' }} {...props} />,
+                      li: ({node, ...props}) => <li style={{ marginBottom: '6px', lineHeight: '1.8' }} {...props} />,
+                      // 自定义代码块样式
+                      code: ({node, inline, ...props}: any) => 
+                        inline ? (
+                          <code style={{ 
+                            backgroundColor: '#f5f5f5', 
+                            padding: '2px 6px', 
+                            borderRadius: '4px',
+                            fontSize: '0.9em',
+                            fontFamily: 'monospace',
+                            color: '#e83e8c'
+                          }} {...props} />
+                        ) : (
+                          <code style={{ 
+                            display: 'block',
+                            backgroundColor: '#f5f5f5', 
+                            padding: '12px', 
+                            borderRadius: '6px',
+                            fontSize: '0.9em',
+                            fontFamily: 'monospace',
+                            overflow: 'auto',
+                            margin: '12px 0',
+                            lineHeight: '1.6'
+                          }} {...props} />
+                        ),
+                      // 自定义引用样式
+                      blockquote: ({node, ...props}) => <blockquote style={{ 
+                        borderLeft: '4px solid #1890ff', 
+                        paddingLeft: '16px', 
+                        margin: '12px 0',
+                        color: '#595959',
+                        fontStyle: 'italic'
+                      }} {...props} />,
+                      // 自定义链接样式
+                      a: ({node, ...props}) => <a style={{ color: '#1890ff', textDecoration: 'none' }} target="_blank" rel="noopener noreferrer" {...props} />,
+                      // 自定义表格样式
+                      table: ({node, ...props}) => <table style={{ 
+                        width: '100%', 
+                        borderCollapse: 'collapse', 
+                        margin: '12px 0',
+                        border: '1px solid #e8e8e8'
+                      }} {...props} />,
+                      th: ({node, ...props}) => <th style={{ 
+                        backgroundColor: '#fafafa', 
+                        padding: '8px 12px', 
+                        textAlign: 'left',
+                        border: '1px solid #e8e8e8',
+                        fontWeight: 'bold'
+                      }} {...props} />,
+                      td: ({node, ...props}) => <td style={{ 
+                        padding: '8px 12px', 
+                        border: '1px solid #e8e8e8'
+                      }} {...props} />,
+                      // 自定义分隔线样式
+                      hr: ({node, ...props}) => <hr style={{ 
+                        border: 'none', 
+                        borderTop: '1px solid #e8e8e8', 
+                        margin: '20px 0'
+                      }} {...props} />,
+                    }}
+                  >
                     {item.content}
-                  </Paragraph>
+                  </ReactMarkdown>
                 </div>
 
                 {/* 交互按钮 */}

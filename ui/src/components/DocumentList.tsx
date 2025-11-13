@@ -1,12 +1,11 @@
 import { useState, useEffect } from 'react';
-import { List, Button, Typography, Empty, Upload, message } from 'antd';
-import { FileTextOutlined, PlusOutlined, UploadOutlined } from '@ant-design/icons';
+import { List, Button, Typography, Empty, Upload, message, Spin } from 'antd';
+import { FileTextOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { UploadFile, UploadProps } from 'antd';
-import { uploadFiles } from '../services/api';
+import { uploadFiles, getDocuments } from '../services/api';
 import type { Document } from '../types';
 
 const { Title, Text } = Typography;
-const { Dragger } = Upload;
 
 interface DocumentListProps {
   onDocumentSelect?: (document: Document) => void;
@@ -16,28 +15,35 @@ const DocumentList: React.FC<DocumentListProps> = ({ onDocumentSelect }) => {
   const [documents, setDocuments] = useState<Document[]>([]);
   const [fileList, setFileList] = useState<UploadFile[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [loading, setLoading] = useState(false);
 
-  // 从 localStorage 加载文档列表
-  useEffect(() => {
-    const savedDocs = localStorage.getItem('documents');
-    if (savedDocs) {
-      try {
-        setDocuments(JSON.parse(savedDocs));
-      } catch (e) {
-        console.error('Failed to load documents:', e);
+  // 从后端加载文档列表
+  const loadDocuments = async () => {
+    setLoading(true);
+    try {
+      const response = await getDocuments();
+      if (response.success) {
+        setDocuments(response.documents);
+      } else {
+        message.error('获取文档列表失败');
       }
+    } catch (error: any) {
+      console.error('Failed to load documents:', error);
+      message.error('获取文档列表失败');
+    } finally {
+      setLoading(false);
     }
-  }, []);
-
-  // 保存文档列表到 localStorage
-  const saveDocuments = (docs: Document[]) => {
-    setDocuments(docs);
-    localStorage.setItem('documents', JSON.stringify(docs));
   };
+
+  // 初始加载文档列表
+  useEffect(() => {
+    loadDocuments();
+  }, []);
 
   const handleUpload: UploadProps['customRequest'] = async (options) => {
     const { file, onSuccess, onError, onProgress } = options;
     
+    console.log('handleUpload called with file:', file);
     setUploading(true);
     
     try {
@@ -54,8 +60,10 @@ const DocumentList: React.FC<DocumentListProps> = ({ onDocumentSelect }) => {
         }, 200);
       }
 
+      console.log('Calling uploadFiles API...');
       // 调用上传接口
       const response = await uploadFiles([file as File]);
+      console.log('Upload response:', response);
 
       if (response.success) {
         if (onProgress) {
@@ -65,20 +73,14 @@ const DocumentList: React.FC<DocumentListProps> = ({ onDocumentSelect }) => {
           onSuccess(response, file as any);
         }
 
-        // 添加到文档列表
-        const newDoc: Document = {
-          id: response.fileIds?.[0] || Date.now().toString(),
-          name: (file as File).name,
-          uploadTime: Date.now(),
-          size: (file as File).size,
-          fileId: response.fileIds?.[0],
-        };
-        saveDocuments([...documents, newDoc]);
         message.success(`文件 "${(file as File).name}" 上传成功`);
+        // 重新加载文档列表
+        await loadDocuments();
       } else {
         throw new Error(response.message || '上传失败');
       }
     } catch (error: any) {
+      console.error('Upload error:', error);
       if (onError) {
         onError(error);
       }
@@ -92,10 +94,14 @@ const DocumentList: React.FC<DocumentListProps> = ({ onDocumentSelect }) => {
     setFileList(info.fileList);
   };
 
-  const handleRemove = (doc: Document) => {
+  const handleRemove = async (doc: Document) => {
+    // TODO: 调用后端API删除文档
+    // 暂时只从前端列表中移除
     const newDocs = documents.filter((d) => d.id !== doc.id);
-    saveDocuments(newDocs);
+    setDocuments(newDocs);
     message.success('文档已删除');
+    // 重新加载文档列表以确保同步
+    await loadDocuments();
   };
 
   const formatDate = (timestamp: number) => {
@@ -120,39 +126,46 @@ const DocumentList: React.FC<DocumentListProps> = ({ onDocumentSelect }) => {
     fileList,
     onChange: handleChange,
     customRequest: handleUpload,
-    beforeUpload: () => false,
+    // 移除 beforeUpload，让 customRequest 正常工作
+    // 当设置了 customRequest 时，会自动使用自定义上传逻辑
     showUploadList: false,
   };
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
       <div style={{ padding: '20px', borderBottom: '1px solid #f0f0f0' }}>
-        <Title level={4} style={{ margin: 0, marginBottom: '16px' }}>
-          知识库文档
-        </Title>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+          <Title level={4} style={{ margin: 0 }}>
+            知识库文档
+          </Title>
+          <Button
+            type="text"
+            icon={<ReloadOutlined />}
+            onClick={loadDocuments}
+            loading={loading}
+            size="small"
+          >
+            刷新
+          </Button>
+        </div>
         <Upload {...uploadProps}>
           <Button
             type="primary"
             icon={<PlusOutlined />}
             block
             loading={uploading}
-            style={{ marginBottom: '12px' }}
           >
             上传文档
           </Button>
         </Upload>
-        <Dragger {...uploadProps} style={{ padding: '20px' }}>
-          <p className="ant-upload-drag-icon">
-            <UploadOutlined style={{ fontSize: '24px', color: '#1890ff' }} />
-          </p>
-          <p className="ant-upload-text" style={{ fontSize: '12px', margin: '4px 0' }}>
-            拖拽文件到此处上传
-          </p>
-        </Dragger>
       </div>
 
       <div style={{ flex: 1, overflowY: 'auto', padding: '12px' }}>
-        {documents.length === 0 ? (
+        {loading ? (
+          <div style={{ textAlign: 'center', padding: '40px' }}>
+            <Spin size="large" />
+          </div>
+        ) : documents.length === 0 ? (
           <Empty
             description="暂无文档"
             image={Empty.PRESENTED_IMAGE_SIMPLE}
