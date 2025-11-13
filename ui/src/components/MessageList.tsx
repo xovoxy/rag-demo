@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Typography, Spin, Button, Space, message, Collapse } from 'antd';
-import { RobotOutlined, LikeOutlined, DislikeOutlined, ShareAltOutlined, CopyOutlined, FileTextOutlined, BulbOutlined } from '@ant-design/icons';
+import { RobotOutlined, LikeOutlined, DislikeOutlined, ShareAltOutlined, CopyOutlined, FileTextOutlined } from '@ant-design/icons';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { Message } from '../types';
@@ -17,6 +17,10 @@ const MessageList: React.FC<MessageListProps> = ({ messages, loading }) => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   // 跟踪正在流式更新的消息ID，自动展开思考内容
   const [streamingMessageIds, setStreamingMessageIds] = useState<Set<string>>(new Set());
+  // 跟踪已展开的思考内容（一旦展开就保持展开）
+  const [expandedReasoningIds, setExpandedReasoningIds] = useState<Set<string>>(new Set());
+  // 存储每个消息的思考内容容器的 ref
+  const reasoningRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
   // 自动滚动到底部
   useEffect(() => {
@@ -25,19 +29,34 @@ const MessageList: React.FC<MessageListProps> = ({ messages, loading }) => {
     }
   }, [messages]);
 
-  // 检测正在流式更新的消息（loading 状态或内容很短的消息）
+  // 检测正在流式更新的消息（只标记最新的消息）
   useEffect(() => {
     const streamingIds = new Set<string>();
+    // 只有当 loading 为 true 时，才标记为流式更新中
+    if (loading) {
+      // 找到最后一个 assistant 消息
+      const lastAssistantMessage = [...messages].reverse().find((msg) => msg.role === 'assistant');
+      
+      if (lastAssistantMessage) {
+        streamingIds.add(lastAssistantMessage.id);
+        // 流式更新时自动展开，并标记为已展开（保持展开状态）
+        setExpandedReasoningIds((prev) => new Set(prev).add(lastAssistantMessage.id));
+      }
+    }
+    setStreamingMessageIds(streamingIds);
+  }, [messages, loading]);
+
+  // 当思考内容更新时，自动滚动到底部
+  useEffect(() => {
     messages.forEach((msg) => {
-      if (msg.role === 'assistant') {
-        // 如果正在加载，或者有思考内容但最终答案很短（可能还在生成），标记为流式更新中
-        if (loading || (msg.reasoning && (!msg.content || msg.content.length < 50))) {
-          streamingIds.add(msg.id);
+      if (msg.role === 'assistant' && msg.reasoning) {
+        const reasoningRef = reasoningRefs.current.get(msg.id);
+        if (reasoningRef) {
+          reasoningRef.scrollTop = reasoningRef.scrollHeight;
         }
       }
     });
-    setStreamingMessageIds(streamingIds);
-  }, [messages, loading]);
+  }, [messages]);
 
   const handleCopy = async (content: string, messageId: string) => {
     try {
@@ -116,32 +135,48 @@ const MessageList: React.FC<MessageListProps> = ({ messages, loading }) => {
           ) : (
             // AI 回答
             <div style={{ maxWidth: '85%', width: '100%' }}>
-              {/* 思考过程（可折叠，流式更新时自动展开） */}
+              {/* 思考过程（可折叠，流式更新时自动展开，展开后保持展开） */}
               {item.reasoning && (
                 <div style={{ marginBottom: '12px' }}>
                   <Collapse
                     ghost
-                    defaultActiveKey={streamingMessageIds.has(item.id) ? ['reasoning'] : []}
-                    key={`reasoning-${item.id}-${streamingMessageIds.has(item.id)}`}
+                    activeKey={expandedReasoningIds.has(item.id) ? ['reasoning'] : []}
+                    onChange={(keys) => {
+                      if (keys.includes('reasoning')) {
+                        setExpandedReasoningIds((prev) => new Set(prev).add(item.id));
+                      } else {
+                        setExpandedReasoningIds((prev) => {
+                          const next = new Set(prev);
+                          next.delete(item.id);
+                          return next;
+                        });
+                      }
+                    }}
                     items={[
                       {
                         key: 'reasoning',
                         label: (
-                          <Space>
-                            <BulbOutlined style={{ color: '#1890ff' }} />
-                            <Text type="secondary" style={{ fontSize: '13px' }}>
-                              {streamingMessageIds.has(item.id) ? '思考中...' : '查看思考过程'}
-                            </Text>
-                          </Space>
+                          <Text type="secondary" style={{ fontSize: '13px' }}>
+                            查看思考过程
+                          </Text>
                         ),
                         children: (
                           <div
+                            ref={(el) => {
+                              if (el) {
+                                reasoningRefs.current.set(item.id, el);
+                              } else {
+                                reasoningRefs.current.delete(item.id);
+                              }
+                            }}
                             style={{
                               backgroundColor: '#f5f5f5',
                               padding: '12px',
                               borderRadius: '8px',
                               marginTop: '8px',
                               border: '1px solid #e8e8e8',
+                              maxHeight: '400px',
+                              overflowY: 'auto',
                             }}
                           >
                             <Paragraph
@@ -155,6 +190,23 @@ const MessageList: React.FC<MessageListProps> = ({ messages, loading }) => {
                             >
                               {item.reasoning}
                             </Paragraph>
+                            {streamingMessageIds.has(item.id) && (
+                              <div
+                                style={{
+                                  marginTop: '12px',
+                                  paddingTop: '12px',
+                                  borderTop: '1px solid #e8e8e8',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '8px',
+                                }}
+                              >
+                                <Spin size="small" />
+                                <Text type="secondary" style={{ fontSize: '12px', color: '#1890ff' }}>
+                                  正在思考...
+                                </Text>
+                              </div>
+                            )}
                           </div>
                         ),
                       },
@@ -357,14 +409,6 @@ const MessageList: React.FC<MessageListProps> = ({ messages, loading }) => {
         </div>
       ))}
 
-      {loading && (
-        <div style={{ textAlign: 'center', padding: '20px' }}>
-          <Spin size="large" />
-          <div style={{ marginTop: '12px' }}>
-            <Text type="secondary">正在思考...</Text>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
