@@ -1,13 +1,23 @@
 import { Layout, Typography, ConfigProvider } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
+import { useRef } from 'react';
 import DocumentList from './components/DocumentList';
 import ChatInterface from './components/ChatInterface';
+import type { ChatInterfaceRef } from './components/ChatInterface';
+import type { Document } from './types';
 import './App.css';
 
 const { Header, Sider, Content } = Layout;
 const { Title } = Typography;
 
 function App() {
+  const chatInterfaceRef = useRef<ChatInterfaceRef>(null);
+
+  // 处理从文档列表选择文档
+  const handleDocumentSelect = (document: Document) => {
+    // 调用 ChatInterface 的方法，将文档添加到输入框
+    chatInterfaceRef.current?.addDocumentToInput(document);
+  };
   return (
     <ConfigProvider locale={zhCN}>
       <Layout style={{ minHeight: '100vh', height: '100vh', overflow: 'hidden' }}>
@@ -47,7 +57,7 @@ function App() {
               boxShadow: '2px 0 8px rgba(0,0,0,0.05)',
             }}
           >
-            <DocumentList />
+            <DocumentList onDocumentSelect={handleDocumentSelect} />
           </Sider>
 
           {/* 右侧问答区域 */}
@@ -59,7 +69,7 @@ function App() {
               flexDirection: 'column',
             }}
           >
-            <ChatInterface />
+            <ChatInterface ref={chatInterfaceRef} />
           </Content>
         </Layout>
       </Layout>

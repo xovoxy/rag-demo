@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useImperativeHandle, forwardRef } from 'react';
 import { Input, Button } from 'antd';
 import { SendOutlined, PlusOutlined } from '@ant-design/icons';
 import MessageList from './MessageList';
@@ -8,7 +8,11 @@ import type { Message, Document } from '../types';
 
 const { TextArea } = Input;
 
-const ChatInterface: React.FC = () => {
+export type ChatInterfaceRef = {
+  addDocumentToInput: (document: Document) => void;
+};
+
+const ChatInterface = forwardRef<ChatInterfaceRef>((props, ref) => {
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputValue, setInputValue] = useState('');
   const [loading, setLoading] = useState(false);
@@ -19,6 +23,39 @@ const ChatInterface: React.FC = () => {
   const [mentionPosition, setMentionPosition] = useState({ top: 0, left: 0 });
   const [mentionStartIndex, setMentionStartIndex] = useState(-1);
   const textAreaRef = useRef<any>(null);
+
+  // 将文档添加到输入框（从左侧列表点击时调用）
+  const addDocumentToInput = (document: Document) => {
+    setInputValue((currentValue) => {
+      // 检查输入框中是否已经包含该文档
+      const mentionPattern = new RegExp(`@${document.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\s|$)`, 'g');
+      if (mentionPattern.test(currentValue)) {
+        // 如果已经存在，不重复添加
+        return currentValue;
+      }
+
+      // 在输入框末尾添加 @文档名，如果输入框不为空，在前面加一个空格
+      const prefix = currentValue.trim() ? ' ' : '';
+      const newValue = currentValue + prefix + `@${document.name} `;
+      
+      // 聚焦到输入框并移动光标到末尾
+      setTimeout(() => {
+        if (textAreaRef.current?.resizableTextArea?.textArea) {
+          const textArea = textAreaRef.current.resizableTextArea.textArea;
+          textArea.focus();
+          const newCursorPos = newValue.length;
+          textArea.setSelectionRange(newCursorPos, newCursorPos);
+        }
+      }, 0);
+      
+      return newValue;
+    });
+  };
+
+  // 暴露方法给父组件
+  useImperativeHandle(ref, () => ({
+    addDocumentToInput,
+  }));
 
   // 加载文档列表
   useEffect(() => {
@@ -353,7 +390,7 @@ const ChatInterface: React.FC = () => {
           backgroundColor: '#ffffff',
         }}
       >
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-end', position: 'relative' }}>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', position: 'relative' }}>
           <TextArea
             ref={textAreaRef}
             value={inputValue}
@@ -383,9 +420,10 @@ const ChatInterface: React.FC = () => {
             loading={loading}
             disabled={!inputValue.trim()}
             style={{
-              height: 'auto',
               minWidth: '80px',
               borderRadius: '8px',
+              alignSelf: 'flex-end',
+              height: '32px',
             }}
           >
             发送
@@ -394,6 +432,9 @@ const ChatInterface: React.FC = () => {
       </div>
     </div>
   );
-};
+});
+
+ChatInterface.displayName = 'ChatInterface';
 
 export default ChatInterface;
+export type { ChatInterfaceRef };
