@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useImperativeHandle, forwardRef } from 'react';
+import { useState, useEffect, useRef, useImperativeHandle, forwardRef, useMemo } from 'react';
 import { Input, Button } from 'antd';
 import { SendOutlined, PlusOutlined } from '@ant-design/icons';
 import MessageList from './MessageList';
@@ -23,6 +23,68 @@ const ChatInterface = forwardRef<ChatInterfaceRef>((props, ref) => {
   const [mentionPosition, setMentionPosition] = useState({ top: 0, left: 0 });
   const [mentionStartIndex, setMentionStartIndex] = useState(-1);
   const textAreaRef = useRef<any>(null);
+  const highlightRef = useRef<HTMLDivElement>(null);
+
+  // 渲染带高亮的文本（覆盖层使用）
+  const renderHighlightedText = (text: string) => {
+    if (!text) return null;
+    
+    const parts: Array<{ text: string; isMention: boolean }> = [];
+    const mentionRegex = /@([^\s@]+)/g;
+    let lastIndex = 0;
+    let match;
+    
+    while ((match = mentionRegex.exec(text)) !== null) {
+      // 添加 @ 之前的文本
+      if (match.index > lastIndex) {
+        parts.push({
+          text: text.substring(lastIndex, match.index),
+          isMention: false,
+        });
+      }
+      
+      // 添加 @文档名
+      parts.push({
+        text: match[0], // 包含 @ 符号
+        isMention: true,
+      });
+      
+      lastIndex = mentionRegex.lastIndex;
+    }
+    
+    // 添加剩余的文本
+    if (lastIndex < text.length) {
+      parts.push({
+        text: text.substring(lastIndex),
+        isMention: false,
+      });
+    }
+    
+    return parts.map((part, index) => {
+      if (part.isMention) {
+        return (
+          <span
+            key={index}
+            style={{
+              backgroundColor: '#e1e4e8',
+              color: '#24292e',
+              padding: '2px 6px',
+              borderRadius: '3px',
+              fontSize: '13px',
+              fontWeight: 400,
+              display: 'inline-block',
+              lineHeight: '1.4',
+              verticalAlign: 'baseline',
+            }}
+          >
+            {part.text}
+          </span>
+        );
+      }
+      return <span key={index}>{part.text}</span>;
+    });
+  };
+
 
   // 将文档添加到输入框（从左侧列表点击时调用）
   const addDocumentToInput = (document: Document) => {
@@ -45,6 +107,10 @@ const ChatInterface = forwardRef<ChatInterfaceRef>((props, ref) => {
           textArea.focus();
           const newCursorPos = newValue.length;
           textArea.setSelectionRange(newCursorPos, newCursorPos);
+          // 同步滚动
+          if (highlightRef.current) {
+            highlightRef.current.scrollTop = textArea.scrollTop;
+          }
         }
       }, 0);
       
@@ -95,6 +161,11 @@ const ChatInterface = forwardRef<ChatInterfaceRef>((props, ref) => {
   const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const value = e.target.value;
     setInputValue(value);
+    
+    // 同步滚动
+    if (highlightRef.current && textAreaRef.current?.resizableTextArea?.textArea) {
+      highlightRef.current.scrollTop = textAreaRef.current.resizableTextArea.textArea.scrollTop;
+    }
 
     // 获取光标位置
     const cursorPosition = e.target.selectionStart;
@@ -391,20 +462,57 @@ const ChatInterface = forwardRef<ChatInterfaceRef>((props, ref) => {
         }}
       >
         <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', position: 'relative' }}>
-          <TextArea
-            ref={textAreaRef}
-            value={inputValue}
-            onChange={handleInputChange}
-            onKeyPress={handleKeyPress}
-            placeholder="询问关于您的文档的问题... (输入 @ 选择文档限定搜索范围)"
-            autoSize={{ minRows: 1, maxRows: 4 }}
-            disabled={loading}
-            style={{
-              flex: 1,
-              borderRadius: '8px',
-              resize: 'none',
-            }}
-          />
+          <div style={{ flex: 1, position: 'relative' }}>
+            {/* 高亮覆盖层 */}
+            <div
+              ref={highlightRef}
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                padding: '4px 11px',
+                borderRadius: '8px',
+                pointerEvents: 'none',
+                whiteSpace: 'pre-wrap',
+                wordWrap: 'break-word',
+                overflow: 'auto',
+                fontSize: '14px',
+                lineHeight: '1.5715',
+                fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+                zIndex: 1,
+                border: '1px solid transparent',
+              }}
+            >
+              {renderHighlightedText(inputValue) || <span style={{ color: 'transparent' }}>&nbsp;</span>}
+            </div>
+            {/* 实际输入框 */}
+            <TextArea
+              ref={textAreaRef}
+              value={inputValue}
+              onChange={handleInputChange}
+              onKeyPress={handleKeyPress}
+              onScroll={(e) => {
+                if (highlightRef.current) {
+                  highlightRef.current.scrollTop = (e.target as HTMLTextAreaElement).scrollTop;
+                  highlightRef.current.scrollLeft = (e.target as HTMLTextAreaElement).scrollLeft;
+                }
+              }}
+              placeholder="询问关于您的文档的问题... (输入 @ 选择文档限定搜索范围)"
+              autoSize={{ minRows: 1, maxRows: 4 }}
+              disabled={loading}
+              style={{
+                position: 'relative',
+                zIndex: 2,
+                backgroundColor: 'transparent',
+                borderRadius: '8px',
+                resize: 'none',
+                color: 'transparent',
+                caretColor: '#000',
+              }}
+            />
+          </div>
           <DocumentMention
             documents={documents}
             visible={mentionVisible}
