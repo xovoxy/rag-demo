@@ -241,6 +241,7 @@ class RAGState(TypedDict):
     retrieved_docs: List[Document]  # 检索到的文档
     sources: List[Dict]  # 来源文档信息（去重后的文件列表）
     need_more_data: bool  # 是否需要更多数据
+    document_filter: Optional[List[str]]  # 文档过滤列表（文档名列表）
 
 
 class ChatAgent:
@@ -328,10 +329,30 @@ class ChatAgent:
     def _retrieve_node(self, state: RAGState) -> RAGState:
         """初始检索节点：从向量数据库检索相关文档"""
         question = state["question"]
+        document_filter = state.get("document_filter")
+        
+        # 构建过滤条件
+        filter_dict = None
+        if document_filter and len(document_filter) > 0:
+            # Chroma 支持 $in 操作符来匹配多个值
+            # 如果只有一个文档，使用简单的相等匹配
+            if len(document_filter) == 1:
+                filter_dict = {"file_name": document_filter[0]}
+            else:
+                # 多个文档使用 $in 操作符
+                filter_dict = {"file_name": {"$in": document_filter}}
         
         # 使用 RAG retriever 检索文档（k=5）
-        retriever = self.rag.retriever(k=5)
+        retriever = self.rag.retriever(k=5, filter=filter_dict)
         docs = retriever.invoke(question)
+        
+        # 如果使用了过滤，但 Chroma 不支持 $in，则在后端再次过滤
+        if document_filter and len(document_filter) > 0:
+            filtered_docs = [
+                doc for doc in docs 
+                if doc.metadata.get("file_name") in document_filter
+            ]
+            docs = filtered_docs
         
         return {
             **state,
@@ -390,10 +411,27 @@ class ChatAgent:
         """扩展检索节点：如果需要更多数据，增加k值再次检索"""
         question = state["question"]
         existing_docs = state["retrieved_docs"]
+        document_filter = state.get("document_filter")
+        
+        # 构建过滤条件
+        filter_dict = None
+        if document_filter and len(document_filter) > 0:
+            if len(document_filter) == 1:
+                filter_dict = {"file_name": document_filter[0]}
+            else:
+                filter_dict = {"file_name": {"$in": document_filter}}
         
         # 增加k值到10，再次检索
-        retriever = self.rag.retriever(k=10)
+        retriever = self.rag.retriever(k=10, filter=filter_dict)
         new_docs = retriever.invoke(question)
+        
+        # 如果使用了过滤，但 Chroma 不支持 $in，则在后端再次过滤
+        if document_filter and len(document_filter) > 0:
+            filtered_docs = [
+                doc for doc in new_docs 
+                if doc.metadata.get("file_name") in document_filter
+            ]
+            new_docs = filtered_docs
         
         # 合并结果，去重（基于文档内容）
         seen_contents = {doc.page_content[:100] for doc in existing_docs}
@@ -533,12 +571,20 @@ class ChatAgent:
         # 添加当前用户问题
         messages.append(HumanMessage(content=question))
         
+        # 从 config 中提取文档过滤列表
+        document_filter = None
+        if config and "document_names" in config:
+            document_filter = config["document_names"]
+            if not isinstance(document_filter, list):
+                document_filter = [document_filter] if document_filter else None
+        
         initial_state: RAGState = {
             "messages": messages,
             "question": question,
             "retrieved_docs": [],
             "sources": [],
-            "need_more_data": False
+            "need_more_data": False,
+            "document_filter": document_filter
         }
         
         # 构建 config，包含 thread_id 和其他配置

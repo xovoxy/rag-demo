@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Input, Button } from 'antd';
 import { SendOutlined, PlusOutlined } from '@ant-design/icons';
 import MessageList from './MessageList';
-import { sendChatMessage } from '../services/api';
-import type { Message } from '../types';
+import DocumentMention from './DocumentMention';
+import { sendChatMessage, getDocuments } from '../services/api';
+import type { Message, Document } from '../types';
 
 const { TextArea } = Input;
 
@@ -12,12 +13,142 @@ const ChatInterface: React.FC = () => {
   const [inputValue, setInputValue] = useState('');
   const [loading, setLoading] = useState(false);
   const [threadId, setThreadId] = useState<string | null>(null); // 当前会话的 thread_id
+  const [documents, setDocuments] = useState<Document[]>([]);
+  const [mentionVisible, setMentionVisible] = useState(false);
+  const [mentionSearch, setMentionSearch] = useState('');
+  const [mentionPosition, setMentionPosition] = useState({ top: 0, left: 0 });
+  const [mentionStartIndex, setMentionStartIndex] = useState(-1);
+  const textAreaRef = useRef<any>(null);
+
+  // 加载文档列表
+  useEffect(() => {
+    const loadDocuments = async () => {
+      try {
+        const response = await getDocuments();
+        if (response.success) {
+          setDocuments(response.documents);
+        }
+      } catch (error) {
+        console.error('Failed to load documents:', error);
+      }
+    };
+    loadDocuments();
+  }, []);
 
   // 创建新会话
   const handleNewChat = () => {
     setMessages([]);
     setThreadId(null); // 重置 thread_id，下次发送消息时会生成新的
     setInputValue('');
+    setMentionVisible(false);
+  };
+
+  // 解析输入框中的 @文档名，提取文档名列表
+  const extractMentionedDocuments = (text: string): string[] => {
+    const mentionRegex = /@([^\s@]+)/g;
+    const mentioned: string[] = [];
+    let match;
+    while ((match = mentionRegex.exec(text)) !== null) {
+      mentioned.push(match[1]);
+    }
+    return mentioned;
+  };
+
+  // 处理输入框变化，检测 @ 符号
+  const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const value = e.target.value;
+    setInputValue(value);
+
+    // 获取光标位置
+    const cursorPosition = e.target.selectionStart;
+    
+    // 查找光标前的最后一个 @ 符号
+    const textBeforeCursor = value.substring(0, cursorPosition);
+    const lastAtIndex = textBeforeCursor.lastIndexOf('@');
+    
+    // 检查 @ 符号后是否有空格或换行（如果有，说明已经完成了一个 @ 提及）
+    if (lastAtIndex !== -1) {
+      const textAfterAt = textBeforeCursor.substring(lastAtIndex + 1);
+      // 如果 @ 后面有空格、换行或已经是另一个 @，则关闭下拉菜单
+      if (textAfterAt.includes(' ') || textAfterAt.includes('\n') || textAfterAt.includes('@')) {
+        setMentionVisible(false);
+        return;
+      }
+      
+      // 获取 @ 后面的搜索文本
+      const searchText = textAfterAt;
+      
+      // 计算下拉菜单位置（显示在输入框上方）
+      if (textAreaRef.current?.resizableTextArea?.textArea) {
+        const textArea = textAreaRef.current.resizableTextArea.textArea;
+        const rect = textArea.getBoundingClientRect();
+        
+        // 计算 @ 符号的大致位置
+        // 获取文本区域的样式
+        const style = window.getComputedStyle(textArea);
+        const paddingLeft = parseFloat(style.paddingLeft) || 0;
+        const paddingTop = parseFloat(style.paddingTop) || 0;
+        const lineHeight = parseFloat(style.lineHeight) || 22;
+        const fontSize = parseFloat(style.fontSize) || 14;
+        
+        // 计算当前行号和列号
+        const lines = textBeforeCursor.split('\n');
+        const currentLine = lines.length - 1;
+        const currentLineText = lines[currentLine];
+        const colIndex = currentLineText.length;
+        
+        // 估算字符宽度（中文字符约为字体大小的1.2倍，英文字符约为字体大小的0.6倍）
+        // 这里使用平均值
+        const avgCharWidth = fontSize * 0.8;
+        
+        // 计算 @ 符号所在行的位置（当前行的顶部位置）
+        const lineTop = rect.top + paddingTop + currentLine * lineHeight + window.scrollY;
+        const left = rect.left + paddingLeft + colIndex * avgCharWidth + window.scrollX;
+        
+        // 设置位置，下拉菜单会使用 transform: translateY(-100%) 向上偏移
+        // 这样下拉菜单的底部会对齐到 @ 符号所在行的位置
+        setMentionPosition({
+          top: lineTop,
+          left: left,
+        });
+      }
+      
+      setMentionStartIndex(lastAtIndex);
+      setMentionSearch(searchText);
+      setMentionVisible(true);
+    } else {
+      setMentionVisible(false);
+    }
+  };
+
+  // 处理文档选择
+  const handleDocumentSelect = (document: Document) => {
+    if (mentionStartIndex === -1) return;
+    
+    // 获取 @ 符号后的文本（包括可能的搜索文本）
+    const textBeforeAt = inputValue.substring(0, mentionStartIndex);
+    const textAfterMention = inputValue.substring(mentionStartIndex);
+    // 找到 @ 后第一个空格、换行或文本结尾
+    const match = textAfterMention.match(/^@[^\s@\n]*/);
+    const mentionText = match ? match[0] : '';
+    const restText = textAfterMention.substring(mentionText.length);
+    
+    // 替换为 @文档名
+    const newValue = textBeforeAt + `@${document.name} ` + restText;
+    setInputValue(newValue);
+    setMentionVisible(false);
+    setMentionStartIndex(-1);
+    setMentionSearch('');
+    
+    // 聚焦到输入框
+    setTimeout(() => {
+      if (textAreaRef.current?.resizableTextArea?.textArea) {
+        const textArea = textAreaRef.current.resizableTextArea.textArea;
+        const newCursorPos = textBeforeAt.length + document.name.length + 2; // +2 for @ and space
+        textArea.focus();
+        textArea.setSelectionRange(newCursorPos, newCursorPos);
+      }
+    }, 0);
   };
 
   const handleSend = async () => {
@@ -25,16 +156,28 @@ const ChatInterface: React.FC = () => {
       return;
     }
 
+    // 关闭文档选择下拉菜单
+    setMentionVisible(false);
+
+    // 提取 @ 提及的文档名列表
+    const mentionedDocs = extractMentionedDocuments(inputValue);
+    
+    // 从输入文本中移除 @文档名，只保留问题文本
+    let question = inputValue.trim();
+    mentionedDocs.forEach((docName) => {
+      question = question.replace(new RegExp(`@${docName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*`, 'g'), '');
+    });
+    question = question.trim();
+
     const userMessage: Message = {
       id: Date.now().toString(),
       role: 'user',
-      content: inputValue.trim(),
+      content: inputValue.trim(), // 保存原始输入（包含 @ 提及）
       timestamp: Date.now(),
     };
 
     // 添加用户消息到列表
     setMessages((prev) => [...prev, userMessage]);
-    const question = inputValue.trim();
     setInputValue('');
     setLoading(true);
 
@@ -68,6 +211,7 @@ const ChatInterface: React.FC = () => {
           question,
           history,
           thread_id: currentThreadId, // 传递 thread_id，第一次请求时使用新生成的
+          config: mentionedDocs.length > 0 ? { document_names: mentionedDocs } : undefined, // 传递文档过滤列表
         },
         (chunk) => {
           if (chunk.type === 'reasoning' && chunk.content) {
@@ -131,11 +275,37 @@ const ChatInterface: React.FC = () => {
   };
 
   const handleKeyPress = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // 如果文档选择下拉菜单可见，让 DocumentMention 组件处理键盘事件
+    if (mentionVisible) {
+      return;
+    }
+    
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSend();
     }
   };
+
+  // 处理点击外部关闭下拉菜单
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (mentionVisible && textAreaRef.current?.resizableTextArea?.textArea) {
+        const textArea = textAreaRef.current.resizableTextArea.textArea;
+        if (!textArea.contains(e.target as Node)) {
+          // 检查是否点击在下拉菜单上
+          const mentionElement = document.querySelector('[data-mention-dropdown]');
+          if (!mentionElement?.contains(e.target as Node)) {
+            setMentionVisible(false);
+          }
+        }
+      }
+    };
+
+    if (mentionVisible) {
+      document.addEventListener('mousedown', handleClickOutside);
+      return () => document.removeEventListener('mousedown', handleClickOutside);
+    }
+  }, [mentionVisible]);
 
   return (
     <div
@@ -183,12 +353,13 @@ const ChatInterface: React.FC = () => {
           backgroundColor: '#ffffff',
         }}
       >
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-end' }}>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-end', position: 'relative' }}>
           <TextArea
+            ref={textAreaRef}
             value={inputValue}
-            onChange={(e) => setInputValue(e.target.value)}
+            onChange={handleInputChange}
             onKeyPress={handleKeyPress}
-            placeholder="询问关于您的文档的问题..."
+            placeholder="询问关于您的文档的问题... (输入 @ 选择文档限定搜索范围)"
             autoSize={{ minRows: 1, maxRows: 4 }}
             disabled={loading}
             style={{
@@ -196,6 +367,14 @@ const ChatInterface: React.FC = () => {
               borderRadius: '8px',
               resize: 'none',
             }}
+          />
+          <DocumentMention
+            documents={documents}
+            visible={mentionVisible}
+            searchValue={mentionSearch}
+            onSelect={handleDocumentSelect}
+            onClose={() => setMentionVisible(false)}
+            position={mentionPosition}
           />
           <Button
             type="primary"
