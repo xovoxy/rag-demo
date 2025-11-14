@@ -315,23 +315,10 @@ class ChatAgent:
                 "question": current_question
             })
             rewritten_question = response.content.strip()
-            
-            # 将内容放入 StreamOutputHandler 的队列
-            self.output_handler.put_chunk(
-                self.output_handler.yield_reasoning(
-                    f"【查询重写】\n原始问题：{current_question}\n重写后的问题：{rewritten_question}\n\n"
-                )
-            )
         else:
             # 第一轮对话，不需要重写
             rewritten_question = current_question
             
-            # 将内容放入 StreamOutputHandler 的队列
-            self.output_handler.put_chunk(
-                self.output_handler.yield_reasoning(
-                    f"【查询分析】\n问题：{current_question}\n（第一轮对话，无需重写）\n\n"
-                )
-            )
         
         return {
             **state,
@@ -345,13 +332,6 @@ class ChatAgent:
         # 使用 RAG retriever 检索文档（k=5）
         retriever = self.rag.retriever(k=5)
         docs = retriever.invoke(question)
-        
-        # 将内容放入 StreamOutputHandler 的队列
-        self.output_handler.put_chunk(
-            self.output_handler.yield_reasoning(
-                f"【文档检索】\n从向量数据库中检索到 {len(docs)} 个相关文档片段\n\n"
-            )
-        )
         
         return {
             **state,
@@ -394,21 +374,6 @@ class ChatAgent:
         # 解析LLM响应，判断是否需要更多数据
         response_text = response.content.strip().lower()
         need_more = "否" not in response_text and ("是" in response_text or "需要" in response_text or "yes" in response_text)
-        
-        # 将内容放入 StreamOutputHandler 的队列
-        docs_count = len(docs)
-        if need_more:
-            self.output_handler.put_chunk(
-                self.output_handler.yield_reasoning(
-                    f"【信息充分性判断】\n当前检索到 {docs_count} 个文档片段，但信息可能不够充分。\n决定：需要扩展检索以获取更多相关信息。\n\n"
-                )
-            )
-        else:
-            self.output_handler.put_chunk(
-                self.output_handler.yield_reasoning(
-                    f"【信息充分性判断】\n当前检索到 {docs_count} 个文档片段，信息已足够充分。\n决定：直接基于现有文档生成回答。\n\n"
-                )
-            )
         
         return {
             **state,
