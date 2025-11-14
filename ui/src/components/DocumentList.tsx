@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { List, Button, Typography, Empty, Upload, message, Spin } from 'antd';
 import { FileTextOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { UploadFile, UploadProps } from 'antd';
-import { uploadFiles, getDocuments } from '../services/api';
+import { uploadFiles, getDocuments, deleteDocument } from '../services/api';
 import type { Document } from '../types';
 
 const { Title, Text } = Typography;
@@ -95,13 +95,21 @@ const DocumentList: React.FC<DocumentListProps> = ({ onDocumentSelect }) => {
   };
 
   const handleRemove = async (doc: Document) => {
-    // TODO: 调用后端API删除文档
-    // 暂时只从前端列表中移除
-    const newDocs = documents.filter((d) => d.id !== doc.id);
-    setDocuments(newDocs);
-    message.success('文档已删除');
-    // 重新加载文档列表以确保同步
-    await loadDocuments();
+    try {
+      // 调用后端API删除文档
+      const response = await deleteDocument(doc.name);
+      
+      if (response.success) {
+        message.success(response.message || '文档已删除');
+        // 重新加载文档列表以确保同步
+        await loadDocuments();
+      } else {
+        message.error(response.message || '删除文档失败');
+      }
+    } catch (error: any) {
+      console.error('Failed to delete document:', error);
+      message.error(`删除文档失败: ${error.response?.data?.message || error.message || '未知错误'}`);
+    }
   };
 
   const formatDate = (timestamp: number) => {

@@ -284,6 +284,85 @@ async def get_documents():
         )
 
 
+@app.delete("/api/documents/{document_name}")
+async def delete_document(document_name: str):
+    """
+    删除文档接口
+    
+    删除操作包括：
+    1. 从向量数据库中删除文档的所有chunks
+    2. 删除服务器上的文件
+    
+    Args:
+        document_name: 文档名称（文件名）
+        
+    Returns:
+        {
+            "success": bool,
+            "message": str
+        }
+    """
+    try:
+        # 1. 从向量数据库中查找该文档的所有chunks，获取file_path信息
+        files = rag.list_files()
+        target_file = None
+        for file_info in files:
+            if file_info.get("file_name") == document_name:
+                target_file = file_info
+                break
+        
+        if not target_file:
+            return JSONResponse(
+                status_code=404,
+                content={
+                    "success": False,
+                    "message": f"文档 '{document_name}' 不存在"
+                }
+            )
+        
+        file_path_str = target_file.get("file_path", "")
+        
+        # 2. 从向量数据库中删除文档的所有chunks
+        delete_success = rag.delete_file(filter={"file_name": document_name})
+        
+        if not delete_success:
+            return JSONResponse(
+                status_code=500,
+                content={
+                    "success": False,
+                    "message": f"从向量数据库删除文档 '{document_name}' 失败"
+                }
+            )
+        
+        # 3. 删除服务器上的文件
+        file_deleted = False
+        if file_path_str:
+            file_path = Path(file_path_str)
+            if file_path.exists():
+                try:
+                    file_path.unlink()
+                    file_deleted = True
+                except Exception as e:
+                    print(f"删除文件失败: {e}")
+                    # 即使文件删除失败，向量数据库已经删除了，也算部分成功
+        
+        return {
+            "success": True,
+            "message": f"文档 '{document_name}' 删除成功"
+        }
+        
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return JSONResponse(
+            status_code=500,
+            content={
+                "success": False,
+                "message": f"删除文档失败：{str(e)}"
+            }
+        )
+
+
 @app.get("/health")
 async def health_check():
     """健康检查接口"""

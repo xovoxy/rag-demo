@@ -55,6 +55,16 @@ export const getDocuments = async (): Promise<{ success: boolean; documents: Doc
 };
 
 /**
+ * 删除文档接口
+ * @param documentName 文档名称
+ * @returns Promise<{ success: boolean; message: string }>
+ */
+export const deleteDocument = async (documentName: string): Promise<{ success: boolean; message: string }> => {
+  const response = await apiClient.delete<{ success: boolean; message: string }>(`/api/documents/${encodeURIComponent(documentName)}`);
+  return response.data;
+};
+
+/**
  * 上传文件接口
  * @param files 要上传的文件列表
  * @returns Promise<UploadResponse>
