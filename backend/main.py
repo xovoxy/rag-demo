@@ -152,6 +152,9 @@ class ChatRequest(BaseModel):
     history: Optional[List[dict]] = None
     thread_id: Optional[str] = None  # 对话线程ID，用于 checkpoint 恢复
     config: Optional[dict] = None  # 额外的配置参数
+    # config 中可以包含：
+    # - document_names: List[str] - 文档过滤列表
+    # 注意：是否使用完整文档由系统根据问题类型自动判断，无需手动指定
 
 
 @app.post("/api/chat")

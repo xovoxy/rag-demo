@@ -241,6 +241,7 @@ class RAGState(TypedDict):
     sources: List[Dict]  # 来源文档信息（去重后的文件列表）
     need_more_data: bool  # 是否需要更多数据
     document_filter: Optional[List[str]]  # 文档过滤列表（文档名列表）
+    use_full_document: Optional[bool]  # 是否使用完整文档（two-step retrieval），None 表示由系统自动判断
 
 
 class ChatAgent:
@@ -258,6 +259,7 @@ class ChatAgent:
         
         # 添加节点
         workflow.add_node("rewrite", self._rewrite_node)
+        workflow.add_node("judge_need_full_doc", self._judge_need_full_document_node)  # 判断是否需要完整文档
         workflow.add_node("retrieve", self._retrieve_node)
         workflow.add_node("judge", self._judge_node)
         workflow.add_node("expand_retrieve", self._expand_retrieve_node)
@@ -268,7 +270,8 @@ class ChatAgent:
         workflow.set_entry_point("rewrite")
         
         # 添加边
-        workflow.add_edge("rewrite", "retrieve")
+        workflow.add_edge("rewrite", "judge_need_full_doc")  # 重写后判断是否需要完整文档
+        workflow.add_edge("judge_need_full_doc", "retrieve")  # 判断后执行检索
         workflow.add_edge("retrieve", "judge")
         workflow.add_conditional_edges(
             "judge",
@@ -325,10 +328,72 @@ class ChatAgent:
             "question": rewritten_question,
         }
     
+    async def _judge_need_full_document_node(self, state: RAGState) -> RAGState:
+        """
+        判断是否需要完整文档节点
+        使用 LLM 根据问题类型自动判断是否需要完整文档
+        """
+        question = state["question"]
+        
+        # 使用 LLM 自动判断
+        judge_prompt = ChatPromptTemplate.from_messages([
+            ("system", """你是一个任务类型判断助手。根据用户的问题，判断是否需要完整文档内容来回答。
+
+以下任务类型通常需要完整文档：
+- 生成文档大纲、目录
+- 生成文档摘要
+- 文档整体分析、对比
+- 需要理解文档完整结构的任务
+- 需要跨章节综合信息的任务
+
+以下任务类型通常只需要文档片段：
+- 简单问答（如"什么是X？"）
+- 查找特定信息
+- 数据提取
+- 只需要局部上下文的问题
+
+用户问题：{question}
+
+请判断是否需要完整文档。只回答"是"或"否"，表示是否需要完整文档。"""),
+            ("human", "是否需要完整文档？")
+        ])
+        
+        chain = judge_prompt | chat_llm
+        
+        response_text = ""
+        if self.output_handler is not None:
+            # 流式处理，但判断过程通常很快，可以同步等待
+            async for chunk in chain.astream({"question": question}):
+                if hasattr(chunk, 'content'):
+                    response_text += chunk.content or ""
+        else:
+            # 非流式执行
+            response = chain.invoke({"question": question})
+            response_text = response.content
+        
+        response_text = response_text.strip().lower()
+        
+        # 解析 LLM 响应
+        # 如果包含"是"、"需要"、"yes"等关键词，则判断为需要完整文档
+        need_full_doc = (
+            "是" in response_text or 
+            "需要" in response_text or 
+            "yes" in response_text or
+            "true" in response_text
+        ) and "否" not in response_text and "不需要" not in response_text
+        
+        print(f"自动判断是否需要完整文档: {need_full_doc} (问题: {question[:50]}...)")
+        
+        return {
+            **state,
+            "use_full_document": need_full_doc,
+        }
+    
     def _retrieve_node(self, state: RAGState) -> RAGState:
-        """初始检索节点：从向量数据库检索相关文档"""
+        """初始检索节点：从向量数据库检索相关文档（支持 two-step retrieval）"""
         question = state["question"]
         document_filter = state.get("document_filter")
+        use_full_document = state.get("use_full_document", False)
         
         # 构建过滤条件
         filter_dict = None
@@ -341,17 +406,27 @@ class ChatAgent:
                 # 多个文档使用 $in 操作符
                 filter_dict = {"file_name": {"$in": document_filter}}
         
-        # 使用 RAG retriever 检索文档（k=5）
-        retriever = self.rag.retriever(k=5, filter=filter_dict)
-        docs = retriever.invoke(question)
-        
-        # 如果使用了过滤，但 Chroma 不支持 $in，则在后端再次过滤
-        if document_filter and len(document_filter) > 0:
-            filtered_docs = [
-                doc for doc in docs 
-                if doc.metadata.get("file_name") in document_filter
-            ]
-            docs = filtered_docs
+        # 使用 two-step retrieval 或传统检索
+        if use_full_document:
+            # Two-step retrieval: 先检索 chunks，再加载完整文档
+            docs = self.rag.two_step_retrieve(
+                query=question,
+                k=5,
+                filter=filter_dict,
+                use_full_document=True
+            )
+        else:
+            # 传统检索：只返回 chunks
+            retriever = self.rag.retriever(k=5, filter=filter_dict)
+            docs = retriever.invoke(question)
+            
+            # 如果使用了过滤，但 Chroma 不支持 $in，则在后端再次过滤
+            if document_filter and len(document_filter) > 0:
+                filtered_docs = [
+                    doc for doc in docs 
+                    if doc.metadata.get("file_name") in document_filter
+                ]
+                docs = filtered_docs
         
         return {
             **state,
@@ -422,10 +497,11 @@ class ChatAgent:
         return "generate"
     
     def _expand_retrieve_node(self, state: RAGState) -> RAGState:
-        """扩展检索节点：如果需要更多数据，增加k值再次检索"""
+        """扩展检索节点：如果需要更多数据，增加k值再次检索（支持 two-step retrieval）"""
         question = state["question"]
         existing_docs = state["retrieved_docs"]
         document_filter = state.get("document_filter")
+        use_full_document = state.get("use_full_document", False)
         
         # 构建过滤条件
         filter_dict = None
@@ -435,24 +511,44 @@ class ChatAgent:
             else:
                 filter_dict = {"file_name": {"$in": document_filter}}
         
-        # 增加k值到10，再次检索
-        retriever = self.rag.retriever(k=10, filter=filter_dict)
-        new_docs = retriever.invoke(question)
+        # 使用 two-step retrieval 或传统检索
+        if use_full_document:
+            # Two-step retrieval: 增加 k 值，检索更多 chunks 后加载完整文档
+            new_docs = self.rag.two_step_retrieve(
+                query=question,
+                k=10,
+                filter=filter_dict,
+                use_full_document=True
+            )
+        else:
+            # 传统检索：增加k值到10，再次检索
+            retriever = self.rag.retriever(k=10, filter=filter_dict)
+            new_docs = retriever.invoke(question)
+            
+            # 如果使用了过滤，但 Chroma 不支持 $in，则在后端再次过滤
+            if document_filter and len(document_filter) > 0:
+                filtered_docs = [
+                    doc for doc in new_docs 
+                    if doc.metadata.get("file_name") in document_filter
+                ]
+                new_docs = filtered_docs
         
-        # 如果使用了过滤，但 Chroma 不支持 $in，则在后端再次过滤
-        if document_filter and len(document_filter) > 0:
-            filtered_docs = [
-                doc for doc in new_docs 
-                if doc.metadata.get("file_name") in document_filter
-            ]
-            new_docs = filtered_docs
-        
-        # 合并结果，去重（基于文档内容）
-        seen_contents = {doc.page_content[:100] for doc in existing_docs}
-        for doc in new_docs:
-            if doc.page_content[:100] not in seen_contents:
-                existing_docs.append(doc)
-                seen_contents.add(doc.page_content[:100])
+        # 合并结果，去重（基于文档内容或文件名）
+        if use_full_document:
+            # 对于完整文档，基于文件名去重
+            seen_file_names = {doc.metadata.get("file_name") for doc in existing_docs}
+            for doc in new_docs:
+                file_name = doc.metadata.get("file_name")
+                if file_name and file_name not in seen_file_names:
+                    existing_docs.append(doc)
+                    seen_file_names.add(file_name)
+        else:
+            # 对于 chunks，基于内容去重
+            seen_contents = {doc.page_content[:100] for doc in existing_docs}
+            for doc in new_docs:
+                if doc.page_content[:100] not in seen_contents:
+                    existing_docs.append(doc)
+                    seen_contents.add(doc.page_content[:100])
         
         return {
             **state,
@@ -466,9 +562,10 @@ class ChatAgent:
         """
         messages = state["messages"]
         docs = state["retrieved_docs"]
+        use_full_document = state.get("use_full_document", False)  # 如果为 None，则默认为 False（但通常不会为 None，因为已经在 judge_need_full_doc 节点中处理）
         
         # 使用公共方法构建上下文和提示词
-        context = self._build_generate_context(docs)
+        context = self._build_generate_context(docs, use_full_document=use_full_document)
         prompt = self._build_generate_prompt()
         
         # 创建流式链（使用思考模型）
@@ -517,12 +614,26 @@ class ChatAgent:
                 "messages": messages + [ai_message],
             }
     
-    def _build_generate_context(self, docs: List[Document]) -> str:
-        """构建生成回答的上下文"""
-        return "\n\n".join([
-            f"文档片段 {i+1}（来源：{doc.metadata.get('file_name', '未知')}）:\n{doc.page_content}"
-            for i, doc in enumerate(docs)
-        ])
+    def _build_generate_context(self, docs: List[Document], use_full_document: bool = False) -> str:
+        """
+        构建生成回答的上下文
+        
+        Args:
+            docs: 文档列表
+            use_full_document: 是否使用完整文档
+        """
+        if use_full_document:
+            # 使用完整文档时，按文档组织内容
+            return "\n\n".join([
+                f"=== 文档 {i+1}：{doc.metadata.get('file_name', '未知文档')} ===\n{doc.page_content}"
+                for i, doc in enumerate(docs)
+            ])
+        else:
+            # 使用 chunks 时，按片段组织内容
+            return "\n\n".join([
+                f"文档片段 {i+1}（来源：{doc.metadata.get('file_name', '未知')}）:\n{doc.page_content}"
+                for i, doc in enumerate(docs)
+            ])
     
     def _build_generate_prompt(self) -> ChatPromptTemplate:
         """构建生成回答的提示词模板"""
@@ -586,10 +697,12 @@ class ChatAgent:
         
         # 从 config 中提取文档过滤列表
         document_filter = None
-        if config and "document_names" in config:
-            document_filter = config["document_names"]
-            if not isinstance(document_filter, list):
-                document_filter = [document_filter] if document_filter else None
+        
+        if config:
+            if "document_names" in config:
+                document_filter = config["document_names"]
+                if not isinstance(document_filter, list):
+                    document_filter = [document_filter] if document_filter else None
         
         initial_state: RAGState = {
             "messages": messages,
@@ -597,7 +710,8 @@ class ChatAgent:
             "retrieved_docs": [],
             "sources": [],
             "need_more_data": False,
-            "document_filter": document_filter
+            "document_filter": document_filter,
+            "use_full_document": None  # None 表示将由系统自动判断
         }
         
         # 构建 config，包含 thread_id 和其他配置
