@@ -167,7 +167,6 @@ class StreamOutputHandler:
             self.llm_reasoning_content += reasoning_chunk
             # 如果是第一次发送思考内容，添加标题
             if not self.reasoning_sent:
-                outputs.append(self.yield_reasoning("【生成回答时的思考过程】\n"))
                 self.reasoning_sent = True
             # 流式发送思考内容
             outputs.append(self.yield_reasoning(reasoning_chunk))
@@ -359,7 +358,7 @@ class ChatAgent:
             "retrieved_docs": docs,
         }
     
-    def _judge_node(self, state: RAGState) -> RAGState:
+    async def _judge_node(self, state: RAGState) -> RAGState:
         """判断节点：使用LLM判断是否需要更多数据"""
         question = state["question"]
         docs = state["retrieved_docs"]
@@ -386,14 +385,29 @@ class ChatAgent:
             ("human", "是否需要检索更多文档？")
         ])
         
-        chain = judge_prompt | chat_llm
-        response = chain.invoke({
-            "question": question,
-            "docs": doc_texts
-        })
+        chain = judge_prompt | reasoning_llm
         
+        response_text = ""
+        if self.output_handler is not None:
+            async for chunk in chain.astream({
+                "question": question,
+                "docs": doc_texts
+            }):
+                outputs = self.output_handler.process_llm_chunk(chunk)
+                for output in outputs:
+                    if output.get("type") == "reasoning":
+                        self.output_handler.put_chunk(output)
+                    elif output.get("type") == "chunk":
+                        response_text += output.get("content", "")
+
+            # 如果流式处理完成，但还有未发送的思考内容，现在发送
+            if self.output_handler.reasoning_sent and not self.output_handler.has_started_answer and self.output_handler.llm_reasoning_content:
+                self.output_handler.put_chunk(self.output_handler.yield_reasoning("\n\n"))
+                
+        
+        response_text = response_text.strip().lower()
+        print(f"judge_node response_text: {response_text}")
         # 解析LLM响应，判断是否需要更多数据
-        response_text = response.content.strip().lower()
         need_more = "否" not in response_text and ("是" in response_text or "需要" in response_text or "yes" in response_text)
         
         return {
@@ -469,7 +483,6 @@ class ChatAgent:
                 "context": context,
                 "messages": messages
             }):
-                print(chunk)
                 # 使用 output_handler 处理 chunk，将结果放入队列
                 outputs = self.output_handler.process_llm_chunk(chunk)
                 for output in outputs:
