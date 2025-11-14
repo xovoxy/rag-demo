@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Typography, Spin, Button, Space, message, Collapse } from 'antd';
 import { RobotOutlined, LikeOutlined, DislikeOutlined, ShareAltOutlined, CopyOutlined, FileTextOutlined } from '@ant-design/icons';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { marked } from 'marked';
 import type { Message } from '../types';
 
 const { Text, Paragraph } = Typography;
@@ -21,6 +20,11 @@ const MessageList: React.FC<MessageListProps> = ({ messages, loading }) => {
   const [expandedReasoningIds, setExpandedReasoningIds] = useState<Set<string>>(new Set());
   // 存储每个消息的思考内容容器的 ref
   const reasoningRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+
+  // 将 markdown 转换为 HTML 的辅助函数
+  const renderMarkdown = (content: string): string => {
+    return marked(content, { breaks: true });
+  };
 
   // 自动滚动到底部
   useEffect(() => {
@@ -235,86 +239,14 @@ const MessageList: React.FC<MessageListProps> = ({ messages, loading }) => {
                     marginBottom: '12px',
                     color: '#262626',
                     lineHeight: '1.8',
+                    wordBreak: 'break-word',
+                    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
                   }}
                   className="markdown-content"
-                >
-                  <ReactMarkdown
-                    remarkPlugins={[remarkGfm]}
-                    components={{
-                      // 自定义标题样式
-                      h1: ({node, ...props}) => <h1 style={{ fontSize: '24px', fontWeight: 'bold', marginTop: '24px', marginBottom: '16px', color: '#262626' }} {...props} />,
-                      h2: ({node, ...props}) => <h2 style={{ fontSize: '20px', fontWeight: 'bold', marginTop: '20px', marginBottom: '12px', color: '#262626' }} {...props} />,
-                      h3: ({node, ...props}) => <h3 style={{ fontSize: '18px', fontWeight: 'bold', marginTop: '16px', marginBottom: '10px', color: '#262626' }} {...props} />,
-                      h4: ({node, ...props}) => <h4 style={{ fontSize: '16px', fontWeight: 'bold', marginTop: '14px', marginBottom: '8px', color: '#262626' }} {...props} />,
-                      // 自定义段落样式
-                      p: ({node, ...props}) => <p style={{ margin: '0 0 12px 0', lineHeight: '1.8' }} {...props} />,
-                      // 自定义列表样式
-                      ul: ({node, ...props}) => <ul style={{ margin: '0 0 12px 0', paddingLeft: '24px' }} {...props} />,
-                      ol: ({node, ...props}) => <ol style={{ margin: '0 0 12px 0', paddingLeft: '24px' }} {...props} />,
-                      li: ({node, ...props}) => <li style={{ marginBottom: '6px', lineHeight: '1.8' }} {...props} />,
-                      // 自定义代码块样式
-                      code: ({node, inline, ...props}: any) => 
-                        inline ? (
-                          <code style={{ 
-                            backgroundColor: '#f5f5f5', 
-                            padding: '2px 6px', 
-                            borderRadius: '4px',
-                            fontSize: '0.9em',
-                            fontFamily: 'monospace',
-                            color: '#e83e8c'
-                          }} {...props} />
-                        ) : (
-                          <code style={{ 
-                            display: 'block',
-                            backgroundColor: '#f5f5f5', 
-                            padding: '12px', 
-                            borderRadius: '6px',
-                            fontSize: '0.9em',
-                            fontFamily: 'monospace',
-                            overflow: 'auto',
-                            margin: '12px 0',
-                            lineHeight: '1.6'
-                          }} {...props} />
-                        ),
-                      // 自定义引用样式
-                      blockquote: ({node, ...props}) => <blockquote style={{ 
-                        borderLeft: '4px solid #1890ff', 
-                        paddingLeft: '16px', 
-                        margin: '12px 0',
-                        color: '#595959',
-                        fontStyle: 'italic'
-                      }} {...props} />,
-                      // 自定义链接样式
-                      a: ({node, ...props}) => <a style={{ color: '#1890ff', textDecoration: 'none' }} target="_blank" rel="noopener noreferrer" {...props} />,
-                      // 自定义表格样式
-                      table: ({node, ...props}) => <table style={{ 
-                        width: '100%', 
-                        borderCollapse: 'collapse', 
-                        margin: '12px 0',
-                        border: '1px solid #e8e8e8'
-                      }} {...props} />,
-                      th: ({node, ...props}) => <th style={{ 
-                        backgroundColor: '#fafafa', 
-                        padding: '8px 12px', 
-                        textAlign: 'left',
-                        border: '1px solid #e8e8e8',
-                        fontWeight: 'bold'
-                      }} {...props} />,
-                      td: ({node, ...props}) => <td style={{ 
-                        padding: '8px 12px', 
-                        border: '1px solid #e8e8e8'
-                      }} {...props} />,
-                      // 自定义分隔线样式
-                      hr: ({node, ...props}) => <hr style={{ 
-                        border: 'none', 
-                        borderTop: '1px solid #e8e8e8', 
-                        margin: '20px 0'
-                      }} {...props} />,
-                    }}
-                  >
-                    {item.content}
-                  </ReactMarkdown>
-                </div>
+                  dangerouslySetInnerHTML={{ 
+                    __html: renderMarkdown(item.content)
+                  }}
+                />
 
                 {/* 交互按钮 */}
                 <div
