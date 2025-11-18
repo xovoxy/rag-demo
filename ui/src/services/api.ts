@@ -1,5 +1,5 @@
 import axios from 'axios';
-import type { UploadResponse, ChatRequest, ChatResponse, StreamMessageHandler, Document } from '../types';
+import type { UploadResponse, ChatRequest, StreamMessageHandler, Document } from '../types';
 
 // 从环境变量获取 API 基础 URL，默认为空（需要配置）
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';

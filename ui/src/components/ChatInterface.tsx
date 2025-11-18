@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useImperativeHandle, forwardRef, useMemo } from 'react';
+import { useState, useEffect, useRef, useImperativeHandle, forwardRef } from 'react';
 import { Input, Button } from 'antd';
 import { SendOutlined, PlusOutlined } from '@ant-design/icons';
 import MessageList from './MessageList';
@@ -12,7 +12,7 @@ export type ChatInterfaceRef = {
   addDocumentToInput: (document: Document) => void;
 };
 
-const ChatInterface = forwardRef<ChatInterfaceRef>((props, ref) => {
+const ChatInterface = forwardRef<ChatInterfaceRef>((_props, ref) => {
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputValue, setInputValue] = useState('');
   const [loading, setLoading] = useState(false);
@@ -545,4 +545,3 @@ const ChatInterface = forwardRef<ChatInterfaceRef>((props, ref) => {
 ChatInterface.displayName = 'ChatInterface';
 
 export default ChatInterface;
-export type { ChatInterfaceRef };

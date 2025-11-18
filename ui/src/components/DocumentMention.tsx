@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { AutoComplete, List, Typography } from 'antd';
+import { List, Typography } from 'antd';
 import { FileTextOutlined } from '@ant-design/icons';
 import type { Document } from '../types';
 
