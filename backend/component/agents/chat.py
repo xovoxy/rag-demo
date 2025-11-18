@@ -172,7 +172,7 @@ class StreamOutputHandler:
             outputs.append(self.yield_reasoning(reasoning_chunk))
         
         # 流式发送最终答案（只有在不是思考内容时，且 content 不为空）
-        if not is_reasoning and content.strip():
+        if not is_reasoning and content:
             # 如果还没有开始发送答案，且之前有思考内容，先发送思考内容的结束标记
             if not self.has_started_answer and self.reasoning_sent:
                 outputs.append(self.yield_reasoning("\n\n"))
@@ -460,7 +460,7 @@ class ChatAgent:
             ("human", "是否需要检索更多文档？")
         ])
         
-        chain = judge_prompt | reasoning_llm
+        chain = judge_prompt | chat_llm
         
         response_text = ""
         if self.output_handler is not None:
